@@ -190,6 +190,10 @@ export class MemStorage implements IStorage {
       const user: User = { 
         ...userData, 
         id,
+        email: userData.email || null,
+        firstName: userData.firstName || null,
+        lastName: userData.lastName || null,
+        profileImageUrl: userData.profileImageUrl || null,
         bio: userData.bio || null,
         isAdmin: userData.isAdmin || false,
         rating: userData.rating || "0",
@@ -205,14 +209,19 @@ export class MemStorage implements IStorage {
   async createUser(insertUser: InsertUser): Promise<User> {
     const id = randomUUID();
     const user: User = { 
-      ...insertUser, 
       id,
-      profileImage: insertUser.profileImage || null,
+      email: insertUser.email || null,
+      firstName: insertUser.firstName || null,
+      lastName: insertUser.lastName || null,
+      profileImageUrl: insertUser.profileImageUrl || null,
+      username: insertUser.username,
+      displayName: insertUser.displayName,
       bio: insertUser.bio || null,
       isAdmin: false,
       rating: "0",
       totalOrders: 0,
       createdAt: new Date(),
+      updatedAt: new Date(),
     };
     this.users.set(id, user);
     return user;
@@ -280,10 +289,18 @@ export class MemStorage implements IStorage {
   async createService(insertService: InsertService): Promise<Service> {
     const id = randomUUID();
     const service: Service = { 
-      ...insertService, 
       id,
+      title: insertService.title,
+      description: insertService.description,
       categoryId: insertService.categoryId || null,
       providerId: insertService.providerId || null,
+      images: (insertService.images as string[]) || [],
+      price: insertService.price,
+      priceUsd: insertService.priceUsd,
+      priceBtc: insertService.priceBtc || null,
+      deliveryDays: insertService.deliveryDays,
+      features: (insertService.features as string[]) || [],
+      tags: (insertService.tags as string[]) || [],
       rating: "0",
       reviewCount: 0,
       orderCount: 0,
@@ -307,6 +324,9 @@ export class MemStorage implements IStorage {
     const order: Order = { 
       ...insertOrder, 
       id,
+      serviceId: insertOrder.serviceId || null,
+      buyerId: insertOrder.buyerId || null,
+      sellerId: insertOrder.sellerId || null,
       status: insertOrder.status || "pending",
       currency: insertOrder.currency || "USD",
       notes: insertOrder.notes || null,

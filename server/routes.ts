@@ -2,9 +2,28 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { insertUserSchema, insertServiceSchema, insertOrderSchema, insertCategorySchema } from "@shared/schema";
+import { setupAuth, isAuthenticated } from "./replitAuth";
 import { z } from "zod";
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  // Auth middleware
+  await setupAuth(app);
+
+  // Auth routes
+  app.get('/api/auth/user', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      if (!user) {
+        return res.status(404).json({ message: "User not found" });
+      }
+      res.json(user);
+    } catch (error) {
+      console.error("Error fetching user:", error);
+      res.status(500).json({ message: "Failed to fetch user" });
+    }
+  });
+
   // Users routes
   app.get("/api/users/:id", async (req, res) => {
     try {
@@ -18,25 +37,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Firebase route removed - replaced with Replit Auth
+  // POST /api/users removed - users are created automatically via OIDC upsertUser during authentication
 
-  app.post("/api/users", async (req, res) => {
+  app.patch("/api/users/:id", isAuthenticated, async (req: any, res) => {
     try {
-      const userData = insertUserSchema.parse(req.body);
-      const user = await storage.createUser(userData);
-      res.status(201).json(user);
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Invalid user data", errors: error.errors });
+      const userId = req.user.claims.sub;
+      const targetUserId = req.params.id;
+      
+      // Users can only update their own profile
+      if (userId !== targetUserId) {
+        return res.status(403).json({ message: "Forbidden: Can only update your own profile" });
       }
-      res.status(500).json({ message: "Internal server error" });
-    }
-  });
-
-  app.patch("/api/users/:id", async (req, res) => {
-    try {
+      
       const updates = req.body;
-      const user = await storage.updateUser(req.params.id, updates);
+      const user = await storage.updateUser(targetUserId, updates);
       if (!user) {
         return res.status(404).json({ message: "User not found" });
       }
@@ -92,13 +106,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/services/my", async (req, res) => {
+  app.get("/api/services/my", isAuthenticated, async (req: any, res) => {
     try {
-      // TODO: Get user ID from authentication
-      const userId = req.headers['user-id'] as string;
-      if (!userId) {
-        return res.status(401).json({ message: "Authentication required" });
-      }
+      const userId = req.user.claims.sub;
       const services = await storage.getUserServices(userId);
       res.json(services);
     } catch (error) {
@@ -106,10 +116,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/services", async (req, res) => {
+  app.post("/api/services", isAuthenticated, async (req: any, res) => {
     try {
+      const userId = req.user.claims.sub;
       const serviceData = insertServiceSchema.parse(req.body);
-      const service = await storage.createService(serviceData);
+      
+      // Override providerId with authenticated user ID for security
+      const secureServiceData = {
+        ...serviceData,
+        providerId: userId
+      };
+      
+      const service = await storage.createService(secureServiceData);
       res.status(201).json(service);
     } catch (error) {
       if (error instanceof z.ZodError) {
@@ -120,13 +138,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Orders routes
-  app.get("/api/orders/my", async (req, res) => {
+  app.get("/api/orders/my", isAuthenticated, async (req: any, res) => {
     try {
-      // TODO: Get user ID from authentication
-      const userId = req.headers['user-id'] as string;
-      if (!userId) {
-        return res.status(401).json({ message: "Authentication required" });
-      }
+      const userId = req.user.claims.sub;
       const orders = await storage.getUserOrders(userId);
       res.json(orders);
     } catch (error) {
@@ -134,15 +148,58 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/orders", async (req, res) => {
+  app.post("/api/orders", isAuthenticated, async (req: any, res) => {
     try {
-      const orderData = insertOrderSchema.parse(req.body);
-      const order = await storage.createOrder(orderData);
+      const userId = req.user.claims.sub;
+      const { serviceId, paymentMethod, notes, currency } = req.body;
+      
+      // Validate required fields
+      if (!serviceId) {
+        return res.status(400).json({ message: "serviceId is required" });
+      }
+      if (!paymentMethod) {
+        return res.status(400).json({ message: "paymentMethod is required" });
+      }
+      
+      // Fetch service to get provider and price (security: don't trust client data)
+      const service = await storage.getService(serviceId);
+      if (!service) {
+        return res.status(404).json({ message: "Service not found" });
+      }
+      if (!service.isActive) {
+        return res.status(400).json({ message: "Service is not active" });
+      }
+      if (!service.providerId) {
+        return res.status(400).json({ message: "Service has no provider" });
+      }
+      
+      // Don't allow users to order from themselves
+      if (service.providerId === userId) {
+        return res.status(400).json({ message: "Cannot order your own service" });
+      }
+      
+      // Create secure order data - derive critical fields from service, not client
+      const secureOrderData = {
+        serviceId,
+        buyerId: userId,
+        sellerId: service.providerId, // Security: derive from service
+        amount: service.priceUsd || service.price, // Security: use service price
+        currency: currency || "USD",
+        paymentMethod,
+        notes: notes || null,
+        status: "pending" as const
+      };
+      
+      // Re-validate with schema after security substitutions
+      const validatedData = insertOrderSchema.parse(secureOrderData);
+      
+      const order = await storage.createOrder(validatedData);
       res.status(201).json(order);
     } catch (error) {
       if (error instanceof z.ZodError) {
         return res.status(400).json({ message: "Invalid order data", errors: error.errors });
       }
+      console.error("Order creation error:", error);
       res.status(500).json({ message: "Internal server error" });
     }
   });
