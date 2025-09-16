@@ -1,6 +1,7 @@
 import { 
   type User, 
-  type InsertUser, 
+  type InsertUser,
+  type UpsertUser,
   type Service, 
   type InsertService,
   type Category,
@@ -13,10 +14,10 @@ import {
 import { randomUUID } from "crypto";
 
 export interface IStorage {
-  // Users
+  // Users - Replit Auth required methods
   getUser(id: string): Promise<User | undefined>;
+  upsertUser(user: UpsertUser): Promise<User>;
   getUserByUsername(username: string): Promise<User | undefined>;
-  getUserByFirebaseUid(firebaseUid: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
   updateUser(id: string, updates: Partial<User>): Promise<User | undefined>;
 
@@ -80,20 +81,22 @@ export class MemStorage implements IStorage {
     // Seed sample users
     const sampleUsers = [
       {
-        firebaseUid: "sample-uid-1",
         email: "mohamed@example.com",
         displayName: "محمد العلي",
         username: "mohamed_ali",
         bio: "مطور ويب محترف مع خبرة 5 سنوات في React وNode.js",
+        firstName: "محمد",
+        lastName: "العلي",
         rating: "4.9",
         totalOrders: 127,
       },
       {
-        firebaseUid: "sample-uid-2",
         email: "fatima@example.com",
         displayName: "فاطمة أحمد",
         username: "fatima_design",
         bio: "مصممة جرافيك وخبيرة في التسويق الرقمي",
+        firstName: "فاطمة",
+        lastName: "أحمد",
         rating: "4.8",
         totalOrders: 89,
       },
@@ -104,9 +107,10 @@ export class MemStorage implements IStorage {
       this.users.set(id, {
         id,
         ...userData,
-        profileImage: null,
+        profileImageUrl: null,
         isAdmin: false,
         createdAt: new Date(),
+        updatedAt: new Date(),
       });
     });
 
@@ -167,8 +171,35 @@ export class MemStorage implements IStorage {
     return Array.from(this.users.values()).find(user => user.username === username);
   }
 
-  async getUserByFirebaseUid(firebaseUid: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(user => user.firebaseUid === firebaseUid);
+  async upsertUser(userData: UpsertUser): Promise<User> {
+    // Find existing user by id if provided, otherwise create new one
+    const existingUser = userData.id ? this.users.get(userData.id) : undefined;
+    
+    if (existingUser) {
+      // Update existing user
+      const updatedUser = { 
+        ...existingUser, 
+        ...userData,
+        updatedAt: new Date()
+      };
+      this.users.set(updatedUser.id, updatedUser);
+      return updatedUser;
+    } else {
+      // Create new user
+      const id = userData.id || randomUUID();
+      const user: User = { 
+        ...userData, 
+        id,
+        bio: userData.bio || null,
+        isAdmin: userData.isAdmin || false,
+        rating: userData.rating || "0",
+        totalOrders: userData.totalOrders || 0,
+        createdAt: userData.createdAt || new Date(),
+        updatedAt: userData.updatedAt || new Date(),
+      };
+      this.users.set(id, user);
+      return user;
+    }
   }
 
   async createUser(insertUser: InsertUser): Promise<User> {
